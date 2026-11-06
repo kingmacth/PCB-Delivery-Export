@@ -4,7 +4,7 @@ import { logWarn, withTimeout } from './edaCompat';
 import { normalizeSettings } from './settings';
 
 export const STACKUP_KEY = 'delivery-ui-stackup';
-export type StackupSettings = Pick<DeliverySettings, 'boardLayerCount' | 'outerCopperOz' | 'innerCopperOz'>;
+export type StackupSettings = Pick<DeliverySettings, 'boardLayerCount' | 'outerCopperOz' | 'innerCopperOz' | 'boardThicknessMm'>;
 
 function record(value: unknown): Record<string, unknown> {
 	return value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -56,7 +56,7 @@ export function parseStackup(raw: unknown, count?: unknown): StackupSettings {
 		outerCopperOz: weights(outer),
 		innerCopperOz: copperCount > 2 && inner.length === copperCount - 2 ? weights(inner) : '',
 	});
-	return { boardLayerCount: settings.boardLayerCount, outerCopperOz: settings.outerCopperOz, innerCopperOz: settings.innerCopperOz };
+	return { boardLayerCount: settings.boardLayerCount, outerCopperOz: settings.outerCopperOz, innerCopperOz: settings.innerCopperOz, boardThicknessMm: '' };
 }
 
 /** Read only layer metadata from the current document; never export or log the PCB source. */
@@ -119,7 +119,30 @@ export function parseStackupSource(source: string, count?: unknown): StackupSett
 	// The client's physical records carry zIndex; LAYER declaration order need not match stackup order.
 	if (list.every(layer => Number.isFinite(Number(layer.zIndex))))
 		list.sort((a, b) => Number(a.zIndex) - Number(b.zIndex));
-	return parseStackup({ list }, count);
+	const result = parseStackup({ list }, count);
+	// Match the client: total physical thickness includes copper, substrates and coatings.
+	// Substrate LAYER.use may be false in 3.2.149 even when the physical substrate exists.
+	let milTotal = 0;
+	let hasSubstrate = false;
+	let complete = true;
+	for (const [id, layer] of definitions) {
+		const type = String(layer.layerType).toUpperCase();
+		const substrate = type === 'SUBSTRATE';
+		if (!substrate && (layer.use === false || layer.use === 0 || (layer.status !== undefined && (Number(layer.status) & 1) === 0)))
+			continue;
+		const value = physical.get(id)?.thickness;
+		const thickness = Number(value);
+		const copper = ['TOP', 'BOTTOM', 'SIGNAL', 'PLANE'].includes(type);
+		if ((substrate || copper) && (value === null || value === undefined || !Number.isFinite(thickness) || thickness <= 0))
+			complete = false;
+		if (substrate && thickness > 0)
+			hasSubstrate = true;
+		if (Number.isFinite(thickness) && thickness > 0)
+			milTotal += thickness;
+	}
+	if (complete && hasSubstrate && result.outerCopperOz && (Number(result.boardLayerCount) <= 2 || result.innerCopperOz))
+		result.boardThicknessMm = String(Math.round(milTotal * 0.0254 * 1000) / 1000);
+	return result;
 }
 
 /** No saved values from another board are used when the current board cannot be read. */
@@ -137,7 +160,7 @@ export async function readBoardStackup(): Promise<StackupSettings> {
 	};
 	const [count, config] = await Promise.all([query('getTheNumberOfCopperLayers'), query('getCurrentPhysicalStackingConfiguration')]);
 	const parsed = parseStackup(config, count);
-	if (parsed.outerCopperOz && (Number(parsed.boardLayerCount) <= 2 || parsed.innerCopperOz))
+	if (parsed.boardThicknessMm && parsed.outerCopperOz && (Number(parsed.boardLayerCount) <= 2 || parsed.innerCopperOz))
 		return parsed;
 	try {
 		if (typeof eda.sys_FileManager?.getDocumentSource === 'function') {
@@ -147,6 +170,7 @@ export async function readBoardStackup(): Promise<StackupSettings> {
 				parsed.boardLayerCount ||= fallback.boardLayerCount;
 				parsed.outerCopperOz ||= fallback.outerCopperOz;
 				parsed.innerCopperOz ||= fallback.innerCopperOz;
+				parsed.boardThicknessMm ||= fallback.boardThicknessMm;
 				if (parsed.outerCopperOz && (Number(parsed.boardLayerCount) <= 2 || parsed.innerCopperOz))
 					return parsed;
 			}

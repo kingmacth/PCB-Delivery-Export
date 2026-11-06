@@ -189,7 +189,6 @@ const BOOLEAN_KEYS = [
 ] as const;
 
 const ENUM_SETTINGS = {
-	boardThicknessMm: BOARD_THICKNESS_OPTIONS,
 	solderMaskColor: SOLDER_MASK_OPTIONS,
 	silkscreenColor: SILKSCREEN_OPTIONS,
 	surfaceFinish: SURFACE_FINISH_OPTIONS,
@@ -213,6 +212,11 @@ export function normalizeSettings(raw: unknown): DeliverySettings {
 		return out;
 
 	const src = raw as Record<string, unknown>;
+	if (typeof src.boardThicknessMm === 'string') {
+		const value = src.boardThicknessMm.trim();
+		if (value === '' || value === 'Custom' || (/^\d+(?:\.\d+)?$/.test(value) && Number(value) > 0 && Number(value) <= 100))
+			out.boardThicknessMm = value;
+	}
 	if (typeof src.boardLayerCount === 'string' && /^(?:[1-9]|[12]\d|3[0-2])$/.test(src.boardLayerCount.trim()))
 		out.boardLayerCount = src.boardLayerCount.trim();
 	for (const key of ['outerCopperOz', 'innerCopperOz'] as const) {

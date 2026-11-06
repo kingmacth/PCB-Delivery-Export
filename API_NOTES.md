@@ -1,5 +1,7 @@
 # API_NOTES.md — EasyEDA Pro 扩展 API 核实记录
 
+板厚：本机客户端板外形导出使用 `getLayerPhys().reduce(...thickness...)` 累加物理层总厚度，包含铜、介质、阻焊等涂层。按同一口径读取当前 PCB 的物理属性，并以 `mil × 0.0254` 换为 mm；缺少铜层或介质厚度时留空。3.2.149 的 SUBSTRATE 层可能 `use=false`，不能据此排除实际存在的介质。配置窗口使用可编辑数值和常用值建议，避免非预设板厚被枚举校验回退为 1.6 mm。
+
 2026-11-06 核对本机 **3.2.149** 安装资源：`assets/pro-api/0.2.53.aee2f57a/api.js` 中 `getCurrentPhysicalStackingConfiguration(){}` 为空实现。`sys_FileManager.getDocumentSource()` 经 `FileSource` 读取 PCB 导出的源文本。`assets/pro-pcb/3.2.149.5378b690/js/pcb.js` 中 `Gc(id,type)` 将原子 ID 编为 `JSON.stringify([type,id])`，因此 `LAYER` 与 `LAYER_PHYS` 的原始头 ID 字符串并不相同，必须解码后按层号关联。`vR` 输出布尔值 `use`，`NR` 输出 mil 厚度和 `zIndex`。源记录以 `|\n` 分隔，最后一条可无结束分隔符。解析只处理首个 PCB 文档，后续 FONT/BLOB 等文档不参与层匹配。
 
 源码 mil 铜厚按 `mil × 25.4 / 35` 换为 oz，保留三位小数以消除源码厚度取三位小数带来的舍入误差；[嘉立创铜厚说明](https://jlcpcb.com/help/article/jlcpcb-copper-weight)采用 1 oz = 35 μm。

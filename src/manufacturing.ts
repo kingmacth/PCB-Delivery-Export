@@ -41,7 +41,7 @@ export function requirementsFromSettings(settings: DeliverySettings): Manufactur
 }
 
 export function buildManufacturingRequirements(req: ManufacturingRequirements, boardName: string, exportDate: string): string {
-	const thickness = req.boardThicknessMm === 'Custom' ? bilingual('Custom') : `${req.boardThicknessMm} mm`;
+	const thickness = !req.boardThicknessMm ? '未读取，请确认 / Unavailable, please confirm' : req.boardThicknessMm === 'Custom' ? bilingual('Custom') : `${req.boardThicknessMm} mm`;
 	return [
 		'PCB 制造要求（请先阅读） / PCB FABRICATION REQUIREMENTS (READ FIRST)',
 		'================================================================',

@@ -201,7 +201,7 @@
 		<label class="mfg-field">板层数 / Copper layers<input id="board-layers" type="number" min="1" max="32" step="1" placeholder="未读取 / Unavailable"></label>
 		<label class="mfg-field">外层铜厚 / Outer copper (oz)<input id="outer-copper" type="text" placeholder="例如 / e.g. 1"></label>
 		<label class="mfg-field" id="inner-copper-row">内层铜厚 / Inner copper (oz)<input id="inner-copper" type="text" placeholder="例如 / e.g. 0.5"></label>
-		<label class="mfg-field">板厚 / Thickness<select id="board-thickness"></select></label>
+		<label class="mfg-field">板厚 / Thickness (mm)<input id="board-thickness" type="text" list="board-thickness-presets" placeholder="未读取 / Unavailable"><datalist id="board-thickness-presets"><option value="0.4"><option value="0.6"><option value="0.8"><option value="1.0"><option value="1.2"><option value="1.6"><option value="2.0"></datalist></label>
 		<label class="mfg-field">阻焊 / Solder mask<select id="solder-mask"></select></label>
 		<label class="mfg-field">字符 / Silkscreen<select id="silkscreen"></select></label>
 		<label class="mfg-field">表面处理 / Surface finish<select id="surface-finish"></select></label>
@@ -259,7 +259,7 @@ var DEFAULT_IFRAME_ID = 'pcb-delivery-config';
 var stackupPending = false;
 var stackupStarted = false;
 var stackupEdited = {};
-var stackupFields = { boardLayerCount: 'board-layers', outerCopperOz: 'outer-copper', innerCopperOz: 'inner-copper' };
+var stackupFields = { boardLayerCount: 'board-layers', outerCopperOz: 'outer-copper', innerCopperOz: 'inner-copper', boardThicknessMm: 'board-thickness' };
 
 function updateInnerCopper() {
 	var count = Number(document.getElementById('board-layers').value);
@@ -494,7 +494,6 @@ function render() {
 			'点「浏览」选择目录，或直接粘贴完整路径。 / Browse or paste a full path.';
 	}
 
-	fillSelect('board-thickness', MFG_OPTIONS['board-thickness'], settings.boardThicknessMm || '1.6');
 	fillSelect('solder-mask', MFG_OPTIONS['solder-mask'], settings.solderMaskColor || 'Green');
 	fillSelect('silkscreen', MFG_OPTIONS.silkscreen, settings.silkscreenColor || 'White');
 	fillSelect('surface-finish', MFG_OPTIONS['surface-finish'], settings.surfaceFinish || 'Lead-Free HASL');
@@ -738,6 +737,11 @@ document.getElementById('start').addEventListener('click', function () {
 		return;
 	}
 	var countText = document.getElementById('board-layers').value.trim();
+	var boardThickness = document.getElementById('board-thickness').value.trim();
+	if (boardThickness && boardThickness !== 'Custom' && (!/^\d+(?:\.\d+)?$/.test(boardThickness) || Number(boardThickness) <= 0 || Number(boardThickness) > 100)) {
+		showError('板厚请填写有效正数，单位 mm。 / Enter a positive board thickness in mm.');
+		return;
+	}
 	if (countText && !/^(?:[1-9]|[12]\d|3[0-2])$/.test(countText)) {
 		showError('板层数必须是 1–32 的整数。 / Copper layers must be an integer from 1 to 32.');
 		return;

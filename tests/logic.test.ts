@@ -477,7 +477,9 @@ async function main(): Promise<void> {
 	eq('制造要求表面处理可保存', fabrication.surfaceFinish, 'ENIG');
 	eq('制造要求阻抗控制可保存', fabrication.impedanceControl, true);
 	eq('制造要求备注去首尾空格', fabrication.manufacturingNotes, '50 ohm ±10%');
-	eq('非法板厚回退默认值', normalizeSettings({ boardThicknessMm: '9.9' }).boardThicknessMm, '1.6');
+	eq('任意正数板厚可保存', normalizeSettings({ boardThicknessMm: '1.58' }).boardThicknessMm, '1.58');
+	eq('非法板厚回退默认值', normalizeSettings({ boardThicknessMm: '-1' }).boardThicknessMm, '1.6');
+	eq('未获取板厚保持空白', normalizeSettings({ boardThicknessMm: '' }).boardThicknessMm, '');
 
 	const requirementText = buildManufacturingRequirements({
 		boardLayerCount: '4',
@@ -549,6 +551,21 @@ async function main(): Promise<void> {
 	eq('源码最后一条不带分隔符也能读取', parseStackupSource(clientSource, 4).outerCopperOz, parseStackupSource(`${clientSource}|`, 4).outerCopperOz);
 	const withResources = `${clientSource}|\n{"type":"DOCHEAD"}||{"docType":"FONT"}|\n${clientAtom('LAYER_PHYS', 1, { thickness: 99 })}`;
 	eq('后续字体或内嵌文档不清空 PCB 铜厚也不混入属性', parseStackupSource(withResources, 4).outerCopperOz, '2');
+	const thicknessSource = [
+		clientAtom('LAYER', 1, { layerType: 'TOP', use: true }),
+		clientAtom('LAYER', 2, { layerType: 'BOTTOM', use: true }),
+		clientAtom('LAYER', 361, { layerType: 'SUBSTRATE', use: false }),
+		clientAtom('LAYER', 5, { layerType: 'TOP_SOLDER_MASK', use: true }),
+		clientAtom('LAYER', 6, { layerType: 'BOT_SOLDER_MASK', use: true }),
+		clientAtom('LAYER_PHYS', 1, { thickness: 1.378 }),
+		clientAtom('LAYER_PHYS', 2, { thickness: 1.378 }),
+		clientAtom('LAYER_PHYS', 361, { thickness: 59.449 }),
+		clientAtom('LAYER_PHYS', 5, { thickness: 0.394 }),
+		clientAtom('LAYER_PHYS', 6, { thickness: 0.394 }),
+	].join('|\n');
+	eq('板厚按客户端口径包含介质铜与阻焊，mil 转 mm', parseStackupSource(thicknessSource, 2).boardThicknessMm, '1.6');
+	eq('板厚读取当前叠层，不固定为 1.6', parseStackupSource(thicknessSource.replace('59.449', '27.953'), 2).boardThicknessMm, '0.8');
+	eq('缺失介质数据不猜测板厚', parseStackupSource(clientSource, 4).boardThicknessMm, '');
 	eq('拒绝从封装文档读取 PCB 铜厚', parseStackupSource(objectSource.replace('"PCB"', '"FOOTPRINT"'), 2).outerCopperOz, '');
 	eq('未读到层物理属性时不填默认铜厚', parseStackupSource('["LAYER",1,"TOP","Top",3]\n["LAYER",2,"BOTTOM","Bottom",3]', 2).outerCopperOz, '');
 	eq('接口列表仅有层 ID 时仍能识别铜厚', parseStackup({ list: [{ id: 1, thickness: 2 }, { id: 2, thickness: 2 }] }, 2).outerCopperOz, '2');
@@ -557,6 +574,8 @@ async function main(): Promise<void> {
 	eq('叠层接口缺失时从当前 PCB 源码读取铜厚', (await readBoardStackup()).outerCopperOz, '2, 3');
 	Object.assign(globalThis, { eda: { pcb_Layer: { getTheNumberOfCopperLayers: async () => 4, getCurrentPhysicalStackingConfiguration: () => undefined }, sys_FileManager: { getDocumentSource: async () => clientSource } } });
 	eq('3.2.149 空叠层接口通过实际源码格式读取内层 oz', (await readBoardStackup()).innerCopperOz, '0.5, 1');
+	Object.assign(globalThis, { eda: { pcb_Layer: { getTheNumberOfCopperLayers: async () => 2, getCurrentPhysicalStackingConfiguration: () => undefined }, sys_FileManager: { getDocumentSource: async () => thicknessSource } } });
+	eq('当前 PCB 源码板厚进入配置快照', (await readBoardStackup()).boardThicknessMm, '1.6');
 	const unavailableStackup = (): never => {
 		throw new Error('unsupported');
 	};

@@ -1109,7 +1109,7 @@ function buildOptionList(settings: DeliverySettings): Array<{ value: string; dis
 		make(OPTION_KEYS.projectV2, t('工程文件 V2  (.epro)')),
 		make(OPTION_KEYS.runDrc, t('导出前运行 DRC')),
 		make(OPTION_KEYS.changeOutputDir, changeLabel),
-		make(OPTION_KEYS.editStackup, '修改板层数 / 铜厚 (oz) / Edit PCB stackup'),
+		make(OPTION_KEYS.editStackup, '修改板层数 / 铜厚 / 板厚 / Edit PCB stackup'),
 	);
 
 	return list;
@@ -1225,7 +1225,7 @@ function startDialogConfigFlowReady(settings: DeliverySettings, onDone: ConfigRe
 		eda.sys_Dialog.showSelectDialog(
 			buildOptionList(settings),
 			mandatoryNote(),
-			`${outputNote(settings, pickerAvailable)}${unsupportedNote()}\n${settings.boardLayerCount || '?'} 层 / layers; 外层 / outer: ${settings.outerCopperOz || '?'} oz; 内层 / inner: ${settings.innerCopperOz || '?'} oz`,
+			`${outputNote(settings, pickerAvailable)}${unsupportedNote()}\n${settings.boardLayerCount || '?'} 层 / layers; 外层 / outer: ${settings.outerCopperOz || '?'} oz; 内层 / inner: ${settings.innerCopperOz || '?'} oz; 板厚 / thickness: ${settings.boardThicknessMm || '?'} mm`,
 			t('PCB Delivery Export — 导出设置'),
 			currentSelection(settings),
 			true,
@@ -1233,8 +1233,8 @@ function startDialogConfigFlowReady(settings: DeliverySettings, onDone: ConfigRe
 				const selected = Array.isArray(selectedValues) ? selectedValues : [];
 				const next = applySelection(settings, selected);
 				if (selected.includes(OPTION_KEYS.editStackup) && typeof eda.sys_Dialog.showInputDialog === 'function') {
-					const fields = ['boardLayerCount', 'outerCopperOz', 'innerCopperOz'] as const;
-					const labels = ['板层数 / Copper layers (1–32)', '外层铜厚 / Outer copper (oz)', '内层铜厚 / Inner copper (oz)'];
+					const fields = ['boardLayerCount', 'outerCopperOz', 'innerCopperOz', 'boardThicknessMm'] as const;
+					const labels = ['板层数 / Copper layers (1–32)', '外层铜厚 / Outer copper (oz)', '内层铜厚 / Inner copper (oz)', '板厚 / Board thickness (mm)'];
 					for (const [i, field] of fields.entries()) {
 						if (field === 'innerCopperOz' && next.boardLayerCount && Number(next.boardLayerCount) <= 2)
 							continue;

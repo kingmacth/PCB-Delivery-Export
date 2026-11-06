@@ -57,7 +57,7 @@ export function buildReport(run: ExportRunResult): string {
 	lines.push('制造要求 / FABRICATION REQUIREMENTS');
 	lines.push(...stackupRequirementLines(req));
 	lines.push('');
-	lines.push(`板厚 / Board thickness: ${req.boardThicknessMm === 'Custom' ? '自定义 / Custom' : `${req.boardThicknessMm} mm`}`);
+	lines.push(`板厚 / Board thickness: ${!req.boardThicknessMm ? '未读取，请确认 / Unavailable, please confirm' : req.boardThicknessMm === 'Custom' ? '自定义 / Custom' : `${req.boardThicknessMm} mm`}`);
 	lines.push(`阻焊颜色 / Solder mask: ${req.solderMaskColor}`);
 	lines.push(`字符颜色 / Silkscreen: ${req.silkscreenColor}`);
 	lines.push(`表面处理 / Surface finish: ${req.surfaceFinish}`);
