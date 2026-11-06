@@ -113,7 +113,14 @@ export function parseStackupSource(source: string, count?: unknown): StackupSett
 		// FileSource serializes physical thickness in mil, including copper (not oz).
 		// 1 mil = 25.4 um; use the fabrication convention 1 oz = 35 um.
 		const mil = Number(properties?.thickness);
-		const oz = Number.isFinite(mil) && mil > 0 ? Math.round(mil * 25.4 / 35 * 1000) / 1000 : undefined;
+		let oz: number | undefined;
+		if (Number.isFinite(mil) && mil > 0) {
+			const weight = mil * 25.4 / 35;
+			const nominal = Math.round(weight * 4) / 4;
+			// 3.2.149's two-layer defaults serialize as 1.379 / 1.378 mil.
+			// Both represent nominal 1 oz; remove only this sub-0.001 oz conversion noise.
+			oz = nominal > 0 && Math.abs(weight - nominal) <= 0.001 ? nominal : Math.round(weight * 1000) / 1000;
+		}
 		return { ...properties, ...layer, thickness: oz };
 	});
 	// The client's physical records carry zIndex; LAYER declaration order need not match stackup order.

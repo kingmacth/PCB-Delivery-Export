@@ -564,6 +564,11 @@ async function main(): Promise<void> {
 		clientAtom('LAYER_PHYS', 6, { thickness: 0.394 }),
 	].join('|\n');
 	eq('板厚按客户端口径包含介质铜与阻焊，mil 转 mm', parseStackupSource(thicknessSource, 2).boardThicknessMm, '1.6');
+	const defaultTwoLayer = thicknessSource.replace('"thickness":1.378', '"thickness":1.379');
+	eq('3.2.149 双层默认铜厚微差合并显示为 1 oz', parseStackupSource(defaultTwoLayer, 2).outerCopperOz, '1');
+	eq('双层顶底实际铜厚不同仍分别显示', parseStackupSource(thicknessSource.replace('"thickness":1.378', '"thickness":2.756'), 2).outerCopperOz, '2, 1');
+	eq('非标准铜厚保留实际换算结果', parseStackupSource(thicknessSource.replace('"thickness":1.378', '"thickness":1.548'), 2).outerCopperOz, '1.123, 1');
+	eq('人工输入的铜厚不应用源码换算容差', normalizeSettings({ outerCopperOz: '1.001, 1' }).outerCopperOz, '1.001, 1');
 	eq('板厚读取当前叠层，不固定为 1.6', parseStackupSource(thicknessSource.replace('59.449', '27.953'), 2).boardThicknessMm, '0.8');
 	eq('缺失介质数据不猜测板厚', parseStackupSource(clientSource, 4).boardThicknessMm, '');
 	eq('拒绝从封装文档读取 PCB 铜厚', parseStackupSource(objectSource.replace('"PCB"', '"FOOTPRINT"'), 2).outerCopperOz, '');
