@@ -262,6 +262,9 @@ console.log('='.repeat(64));
 	eq('制造备注已带出', $('manufacturing-notes').value, '50 ohm');
 
 	console.log('\n[1c] 点「开始导出」→ 结果必须回传到主脚本');
+	$('board-layers').value = '4';
+	$('outer-copper').value = '2';
+	$('inner-copper').value = '0.5';
 	$('start').click();
 	await sleep(60);
 
@@ -272,6 +275,9 @@ console.log('='.repeat(64));
 
 	ok('结果已写入 delivery-ui-result', payload !== null, `原始=${String(raw)}`);
 	eq('回传的目录正确', payload && payload.outputDir, 'D:/PCB_Out');
+	eq('回传人工修改的层数', payload?.manufacturing?.boardLayerCount, '4');
+	eq('回传人工修改的外层铜厚', payload?.manufacturing?.outerCopperOz, '2');
+	eq('回传人工修改的内层铜厚', payload?.manufacturing?.innerCopperOz, '0.5');
 	eq('回传制造参数正确', payload && payload.manufacturing && payload.manufacturing.surfaceFinish, 'ENIG');
 	ok('回传的勾选项与界面一致',
 		!!payload && Array.isArray(payload.selected)
@@ -417,6 +423,27 @@ console.log('='.repeat(64));
 }
 
 console.log(`\n${'='.repeat(64)}`);
+{
+	const storage = new Map();
+	storage.set('delivery-ui-request', JSON.stringify({ stackupPending: true, settings: { outputDir: 'D:/PCB_Out', boardLayerCount: '8', outerCopperOz: '9' } }));
+	await runPage({ storage });
+	eq('读取期间不展示其他板子的铜厚', $('outer-copper').value, '');
+	$('outer-copper').value = '3';
+	for (const handler of $('outer-copper')._handlers.input || []) handler.call($('outer-copper'));
+	storage.set('delivery-ui-stackup', JSON.stringify({ boardLayerCount: '4', outerCopperOz: '2', innerCopperOz: '0.5' }));
+	await sleep(300);
+	eq('异步读取填充当前板层数', $('board-layers').value, '4');
+	eq('异步读取不覆盖手工修改', $('outer-copper').value, '3');
+	eq('异步读取填充内层铜厚', $('inner-copper').value, '0.5');
+	$('board-layers').value = '2';
+	for (const handler of $('board-layers')._handlers.input || []) handler.call($('board-layers'));
+	eq('改为双层板隐藏内层铜厚', $('inner-copper-row').style.display, 'none');
+	$('start').click();
+	await sleep(60);
+	eq('双层板提交不携带内层铜厚', JSON.parse(storage.get('delivery-ui-result')).manufacturing.innerCopperOz, '');
+	storage.set('delivery-ui-progress', JSON.stringify({ percent: 100, done: true }));
+	await sleep(300);
+}
 console.log(`PASS: ${passed}   FAIL: ${failed}`);
 console.log('='.repeat(64));
 

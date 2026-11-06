@@ -1,5 +1,7 @@
 # PCB Delivery Export
 
+Fabrication requirements now include copper layer count, outer copper weight, and inner copper weight for multilayer boards. Values are read from the current PCB stackup and can be edited manually. All copper weights use oz; differing layers are listed from top to bottom, separated by commas. Unavailable values remain blank for manual entry. Final values are included in the fabrication requirements files, Gerber ZIP, and export report.
+
 [简体中文](./README.md) | [English](./README.en.md)
 
 An EasyEDA Pro extension for exporting PCB manufacturing and customer-delivery files in one operation.

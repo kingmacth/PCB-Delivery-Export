@@ -1,6 +1,7 @@
 import type { DeliverySettings, ManufacturingRequirements } from './types';
 
 import JSZip from 'jszip';
+import { stackupRequirementLines } from './stackup';
 
 export const REQUIREMENTS_FILE_ZH = '00_制造要求_请先阅读.txt';
 export const REQUIREMENTS_FILE_EN = '00_FABRICATION_REQUIREMENTS_READ_FIRST.txt';
@@ -28,6 +29,9 @@ function bilingual(value: string): string {
 export function requirementsFromSettings(settings: DeliverySettings): ManufacturingRequirements {
 	return {
 		boardThicknessMm: settings.boardThicknessMm,
+		boardLayerCount: settings.boardLayerCount,
+		outerCopperOz: settings.outerCopperOz,
+		innerCopperOz: settings.innerCopperOz,
 		solderMaskColor: settings.solderMaskColor,
 		silkscreenColor: settings.silkscreenColor,
 		surfaceFinish: settings.surfaceFinish,
@@ -46,6 +50,7 @@ export function buildManufacturingRequirements(req: ManufacturingRequirements, b
 		`导出时间 / Export date: ${exportDate}`,
 		'',
 		`板厚 / Board thickness: ${thickness}`,
+		...stackupRequirementLines(req),
 		`阻焊颜色 / Solder mask: ${bilingual(req.solderMaskColor)}`,
 		`字符颜色 / Silkscreen: ${bilingual(req.silkscreenColor)}`,
 		`表面处理 / Surface finish: ${bilingual(req.surfaceFinish)}`,
@@ -57,8 +62,8 @@ export function buildManufacturingRequirements(req: ManufacturingRequirements, b
 		'重要提醒 / IMPORTANT:',
 		'以上参数是交付与下单提醒，不会改变 Gerber 图形或自动填写制造商订单。',
 		'These requirements are delivery/order reminders. They do not alter Gerber geometry or fill the manufacturer order automatically.',
-		'提交生产前，必须在制造商下单页面逐项确认板厚、颜色、表面处理、阻抗及备注。',
-		'Before fabrication, verify thickness, colors, finish, impedance and notes on the manufacturer order page.',
+		'提交生产前，必须在制造商下单页面逐项确认板层数、铜厚、板厚、颜色、表面处理、阻抗及备注。',
+		'Before fabrication, verify layer count, copper weight, board thickness, colors, finish, impedance and notes on the manufacturer order page.',
 		'',
 	].join('\n');
 }
@@ -72,5 +77,5 @@ export async function embedRequirementsInGerber(source: Blob, text: string): Pro
 	zip.file(REQUIREMENTS_FILE_ZH, `\uFEFF${text}`);
 	zip.file(REQUIREMENTS_FILE_EN, `\uFEFF${text}`);
 	const bytes = await zip.generateAsync({ type: 'uint8array' });
-	return new Blob([bytes], { type: 'application/zip' });
+	return new Blob([new Uint8Array(bytes).buffer], { type: 'application/zip' });
 }

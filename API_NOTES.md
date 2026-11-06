@@ -1,5 +1,13 @@
 # API_NOTES.md — EasyEDA Pro 扩展 API 核实记录
 
+2026-11-06 核对本机 **3.2.149** 安装资源：`assets/pro-api/0.2.53.aee2f57a/api.js` 中 `getCurrentPhysicalStackingConfiguration(){}` 为空实现。`sys_FileManager.getDocumentSource()` 经 `FileSource` 读取 PCB 导出的源文本。`assets/pro-pcb/3.2.149.5378b690/js/pcb.js` 中 `Gc(id,type)` 将原子 ID 编为 `JSON.stringify([type,id])`，因此 `LAYER` 与 `LAYER_PHYS` 的原始头 ID 字符串并不相同，必须解码后按层号关联。`vR` 输出布尔值 `use`，`NR` 输出 mil 厚度和 `zIndex`。源记录以 `|\n` 分隔，最后一条可无结束分隔符。解析只处理首个 PCB 文档，后续 FONT/BLOB 等文档不参与层匹配。
+
+源码 mil 铜厚按 `mil × 25.4 / 35` 换为 oz，保留三位小数以消除源码厚度取三位小数带来的舍入误差；[嘉立创铜厚说明](https://jlcpcb.com/help/article/jlcpcb-copper-weight)采用 1 oz = 35 μm。
+
+铜厚读取：`pcb_Layer.getCurrentPhysicalStackingConfiguration()` 的 SDK 返回类型为开放对象，不能假定列表始终包含 `material`。无法取得铜厚时，使用 `sys_FileManager.getDocumentSource()` 读取当前文档的 `LAYER` 与 `LAYER_PHYS`；通过层 ID 关联属性，以 `LAYER` 的类型、启用状态及出现顺序识别实际铜层。只解析层元数据，不记录或写出 PCB 源码。
+
+格式依据：[官方 PCB 通用格式（层配置与物理特性）](https://prodocs.easyeda.com/cn/format/pcb/common/)。铜层缺失或厚度无效时保持空白，不填入假定的 1 oz。
+
 本文件记录开发 **PCB Delivery Export** 插件前，对 EasyEDA Pro 官方 Extension API 的核实结果。
 
 ## 核实来源（按可信度排序）

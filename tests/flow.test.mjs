@@ -270,7 +270,7 @@ check('showSelectDialog 参数齐全', Array.isArray(options) && typeof before =
 
 const values = (options ?? []).map(o => o.value);
 eq('可选项键集合', values,
-	['cplFilter', 'schematicPdf', 'step', 'interactiveBom', 'projectV3', 'projectV2', 'runDrc', 'changeOutputDir']);
+	['cplFilter', 'schematicPdf', 'step', 'interactiveBom', 'projectV3', 'projectV2', 'runDrc', 'changeOutputDir', 'editStackup']);
 
 has('说明里点明 Gerber 为必选', before, 'Gerber');
 has('说明里点明 BOM 为必选', before, 'BOM');

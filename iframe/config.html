@@ -173,7 +173,7 @@
 	.hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; user-select: text; }
 	.mfg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 10px; }
 	.mfg-field { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 12px; }
-	.mfg-field select, #manufacturing-notes { width: 100%; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; background: #fff; color: var(--fg); font: 12px/1.4 inherit; user-select: text; }
+	.mfg-field select, .mfg-field input, #manufacturing-notes { width: 100%; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; background: #fff; color: var(--fg); font: 12px/1.4 inherit; user-select: text; }
 	#mfg-impedance-row { margin-top: 7px; }
 	#manufacturing-notes { min-height: 48px; resize: vertical; }
 	.mfg-warning { padding: 5px 7px; border-left: 3px solid #d97706; background: #fff8e7; }
@@ -198,11 +198,15 @@
 <div id="manufacturing-section">
 	<div class="section-title">制造要求 / Fabrication requirements</div>
 	<div class="mfg-grid">
+		<label class="mfg-field">板层数 / Copper layers<input id="board-layers" type="number" min="1" max="32" step="1" placeholder="未读取 / Unavailable"></label>
+		<label class="mfg-field">外层铜厚 / Outer copper (oz)<input id="outer-copper" type="text" placeholder="例如 / e.g. 1"></label>
+		<label class="mfg-field" id="inner-copper-row">内层铜厚 / Inner copper (oz)<input id="inner-copper" type="text" placeholder="例如 / e.g. 0.5"></label>
 		<label class="mfg-field">板厚 / Thickness<select id="board-thickness"></select></label>
 		<label class="mfg-field">阻焊 / Solder mask<select id="solder-mask"></select></label>
 		<label class="mfg-field">字符 / Silkscreen<select id="silkscreen"></select></label>
 		<label class="mfg-field">表面处理 / Surface finish<select id="surface-finish"></select></label>
 	</div>
+	<p class="hint" id="stackup-hint">正在读取 PCB 板层设置… / Reading PCB stackup…</p>
 	<label class="opt" id="mfg-impedance-row"><input type="checkbox" id="impedance-control"><span>阻抗控制 / Impedance control required</span></label>
 	<label class="mfg-field">自定义备注 / Custom notes<textarea id="manufacturing-notes" maxlength="2000" placeholder="特殊叠层、铜厚、金手指、阻抗值等 / Stackup, copper weight, edge plating, impedance targets, etc."></textarea></label>
 	<p class="hint mfg-warning">这些参数会写入交付文件，但不会自动填写嘉立创订单；投产前请在下单页面再次确认。 / These reminders do not fill the JLCPCB order automatically. Verify them before fabrication.</p>
@@ -252,6 +256,49 @@ var KEYS = {
 	progress: 'delivery-ui-progress',
 };
 var DEFAULT_IFRAME_ID = 'pcb-delivery-config';
+var stackupPending = false;
+var stackupStarted = false;
+var stackupEdited = {};
+var stackupFields = { boardLayerCount: 'board-layers', outerCopperOz: 'outer-copper', innerCopperOz: 'inner-copper' };
+
+function updateInnerCopper() {
+	var count = Number(document.getElementById('board-layers').value);
+	document.getElementById('inner-copper-row').style.display = count > 0 && count <= 2 ? 'none' : '';
+}
+Object.keys(stackupFields).forEach(function (key) {
+	document.getElementById(stackupFields[key]).addEventListener('input', function () {
+		stackupEdited[key] = true;
+		updateInnerCopper();
+	});
+});
+
+function initStackup(settings) {
+	if (stackupStarted) return;
+	stackupStarted = true;
+	stackupPending = !!(request && request.stackupPending);
+	Object.keys(stackupFields).forEach(function (key) {
+		document.getElementById(stackupFields[key]).value = stackupPending ? '' : String(settings[key] || '');
+	});
+	updateInnerCopper();
+	if (!stackupPending) {
+		document.getElementById('stackup-hint').textContent = '可人工修改，铜厚单位 oz。 / Editable, copper in oz.';
+		return;
+	}
+	var deadline = Date.now() + 5000;
+	var poll = setInterval(function () {
+		var values = storeGet('delivery-ui-stackup');
+		if (!values && Date.now() < deadline) return;
+		clearInterval(poll);
+		stackupPending = false;
+		values = values || {};
+		Object.keys(stackupFields).forEach(function (key) {
+			if (!stackupEdited[key]) document.getElementById(stackupFields[key]).value = String(values[key] || '');
+		});
+		updateInnerCopper();
+		document.getElementById('stackup-hint').textContent =
+			'已读取的值可修改；空白项未能读取，请人工填写。不同层铜厚用英文逗号分隔，从上到下，单位 oz。 / Edit values or fill unavailable fields. Separate differing layers with commas, top to bottom, in oz.';
+	}, 250);
+}
 
 /* ------------------------------------------------------------------ *
  * 环境探测
@@ -403,6 +450,7 @@ function fillSelect(id, options, value) {
 function render() {
 	request = storeGet(KEYS.request);
 	var settings = (request && request.settings) || {};
+	if (request) initStackup(settings);
 	// 勾选状态以「选项键数组」为准（主脚本用 currentSelection() 生成）。
 	// 早期版本直接读 settings['interactiveBom']，而 DeliverySettings 的键名是
 	// exportInteractiveBom —— 键名对不上，窗口永远显示默认值，保存的勾选看起来「没生效」。
@@ -685,6 +733,24 @@ function isValidDir(dir) {
 }
 
 document.getElementById('start').addEventListener('click', function () {
+	if (stackupPending) {
+		document.getElementById('stackup-hint').textContent = '正在读取 PCB 板层设置，请稍候… / Reading PCB stackup, please wait…';
+		return;
+	}
+	var countText = document.getElementById('board-layers').value.trim();
+	if (countText && !/^(?:[1-9]|[12]\d|3[0-2])$/.test(countText)) {
+		showError('板层数必须是 1–32 的整数。 / Copper layers must be an integer from 1 to 32.');
+		return;
+	}
+	var copperIds = ['outer-copper'];
+	if (!countText || Number(countText) > 2) copperIds.push('inner-copper');
+	for (var c = 0; c < copperIds.length; c++) {
+		var copperText = document.getElementById(copperIds[c]).value.trim();
+		if (copperText && (copperText.length > 500 || !copperText.split(',').every(function (v) { return /^\d+(?:\.\d+)?$/.test(v.trim()) && Number(v) > 0; }))) {
+			showError('铜厚请填写正数，单位 oz；不同层用英文逗号分隔。 / Enter positive copper weights in oz, separated by commas.');
+			return;
+		}
+	}
 	var dirInput = document.getElementById('dir');
 	var dir = dirInput.value.trim().replace(/[\\/]+$/, '');
 	if (!dir || !isValidDir(dir)) {
@@ -711,6 +777,9 @@ document.getElementById('start').addEventListener('click', function () {
 		selected: selected,
 		outputDir: dir,
 		manufacturing: {
+			boardLayerCount: countText,
+			outerCopperOz: document.getElementById('outer-copper').value.trim(),
+			innerCopperOz: countText && Number(countText) <= 2 ? '' : document.getElementById('inner-copper').value.trim(),
 			boardThicknessMm: document.getElementById('board-thickness').value,
 			solderMaskColor: document.getElementById('solder-mask').value,
 			silkscreenColor: document.getElementById('silkscreen').value,

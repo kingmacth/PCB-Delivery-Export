@@ -38,6 +38,9 @@ export interface DeliverySettings {
 	rememberOutputDir: boolean;
 	/** 制造要求（写入双语提醒文件、Gerber ZIP 与导出报告） */
 	boardThicknessMm: string;
+	boardLayerCount: string;
+	outerCopperOz: string;
+	innerCopperOz: string;
 	solderMaskColor: string;
 	silkscreenColor: string;
 	surfaceFinish: string;
@@ -47,6 +50,9 @@ export interface DeliverySettings {
 
 export interface ManufacturingRequirements {
 	boardThicknessMm: string;
+	boardLayerCount: string;
+	outerCopperOz: string;
+	innerCopperOz: string;
 	solderMaskColor: string;
 	silkscreenColor: string;
 	surfaceFinish: string;

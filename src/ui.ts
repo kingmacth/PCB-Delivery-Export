@@ -63,6 +63,7 @@ import {
 	writeJsonConfig,
 	writeJsonConfigVerified,
 } from './settings';
+import { readBoardStackup, STACKUP_KEY } from './stackup';
 import { summarizeRun } from './summary';
 
 /** 复选项的稳定内部键（不随语言变化，用于持久化与判断） */
@@ -75,6 +76,7 @@ export const OPTION_KEYS = {
 	projectV2: 'projectV2',
 	runDrc: 'runDrc',
 	changeOutputDir: 'changeOutputDir',
+	editStackup: 'editStackup',
 } as const;
 
 type OptionKey = (typeof OPTION_KEYS)[keyof typeof OPTION_KEYS];
@@ -192,6 +194,7 @@ function inputAsync(
 	afterContent: string,
 	title: string,
 	initialValue: string,
+	placeholder = 'D:\\PCB_Output',
 ): Promise<string | undefined> {
 	return new Promise<string | undefined>((resolve) => {
 		let settled = false;
@@ -214,7 +217,7 @@ function inputAsync(
 				title,
 				'text',
 				initialValue,
-				{ placeholder: 'D:\\PCB_Output' },
+				{ placeholder },
 				(value: unknown) => {
 					globalThis.clearTimeout(timer);
 					const text = typeof value === 'string' ? value.trim() : '';
@@ -894,6 +897,7 @@ async function openConfigIframe(settings: DeliverySettings): Promise<IframeOutco
 	// 两者键名不同，直接传会让窗口永远显示默认值 —— 保存的勾选看起来「没生效」。
 	const request = {
 		settings: { ...settings },
+		stackupPending: true,
 		selected: currentSelection(settings),
 		outputDir: (settings.outputDir ?? '').trim(),
 		iframeId: CONFIG_IFRAME_ID,
@@ -912,6 +916,7 @@ async function openConfigIframe(settings: DeliverySettings): Promise<IframeOutco
 	clearJsonConfig(UI_BROWSE_REQUEST_KEY);
 	clearJsonConfig(UI_BROWSE_RESULT_KEY);
 	clearJsonConfig(UI_PROGRESS_KEY);
+	clearJsonConfig(STACKUP_KEY);
 
 	// 用户点标题栏 ✕ 时由 openIFrame 的 buttonCallbackFn 通知（'close'）
 	let closeSignal = false;
@@ -949,6 +954,11 @@ async function openConfigIframe(settings: DeliverySettings): Promise<IframeOutco
 		markIframeBroken();
 		return { kind: 'unavailable' };
 	}
+	// Query after opening the window, so a slow metadata API cannot hide the UI.
+	const stackupReady = readBoardStackup().then((values) => {
+		Object.assign(settings, values);
+		writeJsonConfig(STACKUP_KEY, values);
+	});
 
 	// 等心跳：证明 iframe 真的加载起来、能访问 eda 与存储
 	let alive = false;
@@ -995,6 +1005,7 @@ async function openConfigIframe(settings: DeliverySettings): Promise<IframeOutco
 
 		const raw = readJsonConfig(UI_RESULT_KEY) as IframeResultPayload | undefined;
 		if (raw && typeof raw === 'object') {
+			await stackupReady;
 			clearJsonConfig(UI_RESULT_KEY);
 			clearJsonConfig(UI_ALIVE_KEY);
 			clearJsonConfig(UI_REQUEST_KEY);
@@ -1098,6 +1109,7 @@ function buildOptionList(settings: DeliverySettings): Array<{ value: string; dis
 		make(OPTION_KEYS.projectV2, t('工程文件 V2  (.epro)')),
 		make(OPTION_KEYS.runDrc, t('导出前运行 DRC')),
 		make(OPTION_KEYS.changeOutputDir, changeLabel),
+		make(OPTION_KEYS.editStackup, '修改板层数 / 铜厚 (oz) / Edit PCB stackup'),
 	);
 
 	return list;
@@ -1203,19 +1215,34 @@ export function startConfigFlow(settings: DeliverySettings, onDone: ConfigResult
 
 /** 官方弹窗链（回退路径）：`showSelectDialog` 多选 + 目录降级链 */
 function startDialogConfigFlow(settings: DeliverySettings, onDone: ConfigResultHandler): void {
+	void readBoardStackup().then(values => startDialogConfigFlowReady({ ...settings, ...values }, onDone));
+}
+
+function startDialogConfigFlowReady(settings: DeliverySettings, onDone: ConfigResultHandler): void {
 	const pickerAvailable = getCapabilities()['sys_FileSystem.openReadFolderPathDialog'];
 
 	try {
 		eda.sys_Dialog.showSelectDialog(
 			buildOptionList(settings),
 			mandatoryNote(),
-			`${outputNote(settings, pickerAvailable)}${unsupportedNote()}`,
+			`${outputNote(settings, pickerAvailable)}${unsupportedNote()}\n${settings.boardLayerCount || '?'} 层 / layers; 外层 / outer: ${settings.outerCopperOz || '?'} oz; 内层 / inner: ${settings.innerCopperOz || '?'} oz`,
 			t('PCB Delivery Export — 导出设置'),
 			currentSelection(settings),
 			true,
-			(selectedValues: string[]) => {
+			async (selectedValues: string[]) => {
 				const selected = Array.isArray(selectedValues) ? selectedValues : [];
 				const next = applySelection(settings, selected);
+				if (selected.includes(OPTION_KEYS.editStackup) && typeof eda.sys_Dialog.showInputDialog === 'function') {
+					const fields = ['boardLayerCount', 'outerCopperOz', 'innerCopperOz'] as const;
+					const labels = ['板层数 / Copper layers (1–32)', '外层铜厚 / Outer copper (oz)', '内层铜厚 / Inner copper (oz)'];
+					for (const [i, field] of fields.entries()) {
+						if (field === 'innerCopperOz' && next.boardLayerCount && Number(next.boardLayerCount) <= 2)
+							continue;
+						const value = await inputAsync(labels[i], '铜厚单位 oz；不同层用英文逗号分隔（从上到下）。 / Separate differing layers with commas, top to bottom.', 'PCB Delivery Export', next[field], '1');
+						if (value !== undefined)
+							next[field] = normalizeSettings({ ...next, [field]: value })[field];
+					}
+				}
 
 				const wantsChange = selected.includes(OPTION_KEYS.changeOutputDir);
 				const needsDir = (next.outputDir ?? '').trim().length === 0;

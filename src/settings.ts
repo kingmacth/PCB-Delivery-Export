@@ -160,6 +160,9 @@ export const DEFAULT_SETTINGS: DeliverySettings = {
 	outputDir: '',
 	rememberOutputDir: true,
 	boardThicknessMm: '1.6',
+	boardLayerCount: '',
+	outerCopperOz: '',
+	innerCopperOz: '',
 	solderMaskColor: 'Green',
 	silkscreenColor: 'White',
 	surfaceFinish: 'Lead-Free HASL',
@@ -210,6 +213,13 @@ export function normalizeSettings(raw: unknown): DeliverySettings {
 		return out;
 
 	const src = raw as Record<string, unknown>;
+	if (typeof src.boardLayerCount === 'string' && /^(?:[1-9]|[12]\d|3[0-2])$/.test(src.boardLayerCount.trim()))
+		out.boardLayerCount = src.boardLayerCount.trim();
+	for (const key of ['outerCopperOz', 'innerCopperOz'] as const) {
+		const value = src[key];
+		if (typeof value === 'string' && value.length <= 500 && value.split(',').every(v => /^\d+(?:\.\d+)?$/.test(v.trim()) && Number(v) > 0))
+			out[key] = value.split(',').map(v => String(Number(v))).join(', ');
+	}
 
 	for (const key of BOOLEAN_KEYS) {
 		if (isBoolean(src[key]))

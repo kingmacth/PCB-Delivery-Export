@@ -21,6 +21,7 @@ import { exportSchematicPdf } from '../src/exporters';
 import { buildManufacturingRequirements, embedRequirementsInGerber, REQUIREMENTS_FILE_EN, REQUIREMENTS_FILE_ZH } from '../src/manufacturing';
 import { dirnameOf, formatLocalDateYmd, joinPath, sanitizeName, validateBaseDir } from '../src/paths';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../src/settings';
+import { parseStackup, parseStackupSource, readBoardStackup, stackupRequirementLines } from '../src/stackup';
 import { loadXlsx, locateHeader, readDesignatorColumn } from '../src/xlsx';
 
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = LinkeDOMParser;
@@ -479,6 +480,9 @@ async function main(): Promise<void> {
 	eq('非法板厚回退默认值', normalizeSettings({ boardThicknessMm: '9.9' }).boardThicknessMm, '1.6');
 
 	const requirementText = buildManufacturingRequirements({
+		boardLayerCount: '4',
+		outerCopperOz: '2',
+		innerCopperOz: '0.5',
 		boardThicknessMm: '1.6',
 		solderMaskColor: 'Green',
 		silkscreenColor: 'White',
@@ -487,6 +491,80 @@ async function main(): Promise<void> {
 		customNotes: 'USB 90 ohm',
 	}, 'Demo Board', '2026-10-02 12:00:00');
 	check('制造要求为中英双语', requirementText.includes('板厚 / Board thickness: 1.6 mm'));
+	check('制造要求包含内层 oz 铜厚', requirementText.includes('Inner copper: 0.5 oz'));
+	const copper = (thickness: number) => ({ material: 'COPPER', thickness });
+	const stackup = parseStackup({ layerCount: 7, list: [copper(2), { material: 'FR4', thickness: 0.2 }, copper(0.5), copper(1), copper(2)] }, 4);
+	eq('层数使用铜层数，不使用总物理叠层数', stackup.boardLayerCount, '4');
+	eq('相同外层铜厚合并', stackup.outerCopperOz, '2');
+	eq('不同内层铜厚按顺序保留', stackup.innerCopperOz, '0.5, 1');
+	eq('双层板不输出内层铜厚', stackupRequirementLines({ boardLayerCount: '2', outerCopperOz: '1', innerCopperOz: '0.5' }).length, 2);
+	eq('无叠层数据不伪造铜厚', parseStackup(undefined, 6).outerCopperOz, '');
+	eq('手工铜厚可保存', normalizeSettings({ outerCopperOz: ' 0.75, 2 ' }).outerCopperOz, '0.75, 2');
+	eq('非法铜厚清空', normalizeSettings({ innerCopperOz: '-1' }).innerCopperOz, '');
+	const previousEda = globalThis.eda;
+	Object.assign(globalThis, { eda: { pcb_Layer: { getTheNumberOfCopperLayers: async () => 4, getCurrentPhysicalStackingConfiguration: () => ({ list: [copper(2), copper(1), copper(1), copper(2)] }) } } });
+	eq('从 PCB API 读取当前铜厚', (await readBoardStackup()).innerCopperOz, '1');
+	const sourceRows = [
+		['LAYER', 1, 'TOP', 'Top', 3],
+		['LAYER', 2, 'BOTTOM', 'Bottom', 3],
+		['LAYER', 50, 'SUBSTRATE', 'Dielectric', 3],
+		['LAYER', 17, 'SIGNAL', 'Inner first', 3],
+		['LAYER', 15, 'PLANE', 'Inner second', 3],
+		['LAYER', 16, 'SIGNAL', 'Disabled', 2],
+		['LAYER_PHYS', 2, 'COPPER', 4.134],
+		['LAYER_PHYS', 1, 'COPPER', 2.756],
+		['LAYER_PHYS', 50, 'COPPER', 10],
+		['LAYER_PHYS', 15, 'COPPER', 1.378],
+		['LAYER_PHYS', 17, 'COPPER', 0.689],
+		['LAYER_PHYS', 16, 'COPPER', 9],
+	].map(row => JSON.stringify(row)).join('\n');
+	eq('源码按顶底层 ID 读取外层铜厚', parseStackupSource(sourceRows, 4).outerCopperOz, '2, 3');
+	eq('源码保留内层物理顺序并排除禁用层与基材', parseStackupSource(sourceRows, 4).innerCopperOz, '0.5, 1');
+	const objectSource = [
+		'{"type":"DOCHEAD"}||{"docType":"PCB"}|',
+		'{"type":"LAYER","id":0}||{"layerType":"TOP","status":3}|',
+		'{"type":"LAYER","id":2}||{"layerType":"BOTTOM","status":3}|',
+		'{"type":"LAYER_PHYS","id":0}||\n{"material":"COPPER","thickness":0.689}|',
+		'{"type":"LAYER_PHYS","id":2}||{"material":"COPPER","thickness":0.689}|',
+	].join('\n');
+	eq('支持对象格式的层物理属性', parseStackupSource(objectSource, 2).outerCopperOz, '0.5');
+	// Exact 3.2.149 serialization: Gc(type,id) encodes the header id as JSON;
+	// vR uses boolean use; NR emits thickness in mil; the final atom has no trailing pipe.
+	const clientAtom = (type: string, id: number, body: Record<string, unknown>) => `${JSON.stringify({ type, ticket: id, id: JSON.stringify([type, id]) })}||${JSON.stringify(body)}`;
+	const clientSource = [
+		'{"type":"DOCHEAD"}||{"docType":"PCB"}',
+		clientAtom('LAYER', 1, { layerType: 'TOP', use: true }),
+		clientAtom('LAYER', 2, { layerType: 'BOTTOM', use: true }),
+		clientAtom('LAYER', 15, { layerType: 'SIGNAL', use: true }),
+		clientAtom('LAYER', 16, { layerType: 'PLANE', use: true }),
+		clientAtom('LAYER', 17, { layerType: 'SIGNAL', use: false }),
+		clientAtom('LAYER_PHYS', 1, { material: null, thickness: 2.756, zIndex: 1 }),
+		clientAtom('LAYER_PHYS', 15, { material: null, thickness: 1.378, zIndex: 5 }),
+		clientAtom('LAYER_PHYS', 16, { material: null, thickness: 0.689, zIndex: 3 }),
+		clientAtom('LAYER_PHYS', 17, { material: null, thickness: 8, zIndex: 4 }),
+		clientAtom('LAYER_PHYS', 2, { material: null, thickness: 2.756, zIndex: 7 }),
+	].join('|\n');
+	eq('3.2.149 编码 ID 可关联顶底层铜厚且 mil 换算为 oz', parseStackupSource(clientSource, 4).outerCopperOz, '2');
+	eq('3.2.149 按 zIndex 排序内层并排除 use=false', parseStackupSource(clientSource, 4).innerCopperOz, '0.5, 1');
+	eq('源码最后一条不带分隔符也能读取', parseStackupSource(clientSource, 4).outerCopperOz, parseStackupSource(`${clientSource}|`, 4).outerCopperOz);
+	const withResources = `${clientSource}|\n{"type":"DOCHEAD"}||{"docType":"FONT"}|\n${clientAtom('LAYER_PHYS', 1, { thickness: 99 })}`;
+	eq('后续字体或内嵌文档不清空 PCB 铜厚也不混入属性', parseStackupSource(withResources, 4).outerCopperOz, '2');
+	eq('拒绝从封装文档读取 PCB 铜厚', parseStackupSource(objectSource.replace('"PCB"', '"FOOTPRINT"'), 2).outerCopperOz, '');
+	eq('未读到层物理属性时不填默认铜厚', parseStackupSource('["LAYER",1,"TOP","Top",3]\n["LAYER",2,"BOTTOM","Bottom",3]', 2).outerCopperOz, '');
+	eq('接口列表仅有层 ID 时仍能识别铜厚', parseStackup({ list: [{ id: 1, thickness: 2 }, { id: 2, thickness: 2 }] }, 2).outerCopperOz, '2');
+	eq('缺少内层属性不丢弃已知外层铜厚', parseStackup({ list: [{ id: 1, ...copper(2) }, { id: 2, ...copper(2) }] }, 4).outerCopperOz, '2');
+	Object.assign(globalThis, { eda: { pcb_Layer: { getTheNumberOfCopperLayers: async () => 4 }, sys_FileManager: { getDocumentSource: async () => sourceRows } } });
+	eq('叠层接口缺失时从当前 PCB 源码读取铜厚', (await readBoardStackup()).outerCopperOz, '2, 3');
+	Object.assign(globalThis, { eda: { pcb_Layer: { getTheNumberOfCopperLayers: async () => 4, getCurrentPhysicalStackingConfiguration: () => undefined }, sys_FileManager: { getDocumentSource: async () => clientSource } } });
+	eq('3.2.149 空叠层接口通过实际源码格式读取内层 oz', (await readBoardStackup()).innerCopperOz, '0.5, 1');
+	const unavailableStackup = (): never => {
+		throw new Error('unsupported');
+	};
+	Object.assign(globalThis, { eda: { pcb_Layer: { getTheNumberOfCopperLayers: async () => 4, getCurrentPhysicalStackingConfiguration: unavailableStackup }, sys_FileManager: { getDocumentSource: async () => sourceRows } } });
+	eq('叠层接口抛错仍能回退读取内层铜厚', (await readBoardStackup()).innerCopperOz, '0.5, 1');
+	Object.assign(globalThis, { eda: { pcb_Layer: { getTheNumberOfCopperLayers: async () => 6 }, sys_FileManager: { getDocumentSource: unavailableStackup } } });
+	eq('源码失败仍保留板层数', (await readBoardStackup()).boardLayerCount, '6');
+	Object.assign(globalThis, { eda: previousEda });
 	check('制造要求含下单页复核警告', requirementText.includes('manufacturer order page'));
 	const gerberSource = new JSZip();
 	gerberSource.file('demo.gbr', 'G04 demo*');

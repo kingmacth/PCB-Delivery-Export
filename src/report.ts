@@ -6,6 +6,7 @@
  */
 
 import type { ExportRunResult, StepResult } from './types';
+import { stackupRequirementLines } from './stackup';
 
 /** 把步骤结果格式化为 `Gerber: OK` / `STEP: FAILED` 这样的行 */
 function formatStepLine(step: StepResult): string {
@@ -54,6 +55,7 @@ export function buildReport(run: ExportRunResult): string {
 	const req = run.manufacturingRequirements;
 	lines.push('');
 	lines.push('制造要求 / FABRICATION REQUIREMENTS');
+	lines.push(...stackupRequirementLines(req));
 	lines.push('');
 	lines.push(`板厚 / Board thickness: ${req.boardThicknessMm === 'Custom' ? '自定义 / Custom' : `${req.boardThicknessMm} mm`}`);
 	lines.push(`阻焊颜色 / Solder mask: ${req.solderMaskColor}`);
