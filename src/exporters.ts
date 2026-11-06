@@ -9,7 +9,7 @@ import type { TableAnalysis } from './bomCpl';
 import type { BomCplCrossCheckResult, CplFilterResult, DrcResult, ProjectFormat, StepResult } from './types';
 
 import { analyzeTable, crossCheckBomToCpl, filterCpl } from './bomCpl';
-import { describeError, DOC_TYPE_PDF, EXPORT_API_TIMEOUT_MS, ExportStepError, isUsableFile, logInfo, logWarn, METADATA_TIMEOUT_MS, safeCall, UNIT_MM, withTimeout } from './edaCompat';
+import { describeError, DOC_TYPE_PDF, DRC_API_TIMEOUT_MS, ExportStepError, isUsableFile, logInfo, logWarn, METADATA_TIMEOUT_MS, safeCall, UNIT_MM, withTimeout } from './edaCompat';
 import { embedRequirementsInGerber } from './manufacturing';
 import { getFileExtension, pickExtension, writeFileToDir } from './paths';
 
@@ -604,20 +604,20 @@ export async function exportProject(
 /**
  * 运行 PCB DRC。
  *
- * 官方返回值是**结构未公开**的 `Array<any>`，因此这里做**防御式分析**：
- * 只在能明确识别字段时才给出 Errors / Unrouted 计数，
- * 无法识别时只报告条目总数，并把原始结果（截断）写入报告供人工核对。
- * **不臆造** Errors / Unrouted 字段。
+ * 请求布尔结果，避免旧版客户端传输含编辑器对象引用的详细错误列表。
+ * 仅记录通过与否；客户端意外返回数组时仍兼容分析，不臆造错误数量。
  */
 export async function runDrcCheck(): Promise<DrcResult> {
 	const step = 'DRC';
 
 	let raw: unknown;
 	try {
+		logInfo('[DRC] starting pcb_Drc.check; waiting for editor response');
 		// strict = true（官方备注：当前 PCB 统一为严格检查模式）
 		// userInterface = false（批量导出不主动呼出底部面板）
-		// includeVerboseError = true（获取详细结果）
-		raw = await withTimeout(eda.pcb_Drc.check(true, false, true), EXPORT_API_TIMEOUT_MS, 'pcb_Drc.check');
+		// Older clients include editor model references in verbose error groups.
+		// Request the boolean result to avoid transferring that graph across the API bridge.
+		raw = await withTimeout(eda.pcb_Drc.check(true, false, false), DRC_API_TIMEOUT_MS, 'pcb_Drc.check');
 	}
 	catch (error) {
 		const message = describeError(error);
@@ -629,15 +629,20 @@ export async function runDrcCheck(): Promise<DrcResult> {
 			error: message,
 		};
 	}
+	if (typeof raw !== 'boolean' && !Array.isArray(raw)) {
+		logWarn('[DRC] editor returned no result; DRC is not confirmed as passed');
+		return { executed: false, passed: false, itemCount: 0, error: 'DRC API 未返回检查结果，请在编辑器中手动复核。' };
+	}
 
 	const analysis = analyzeDrcResult(raw);
-	const passed = analysis.itemCount === 0;
-	logInfo(`[${step}] items=${analysis.itemCount} passed=${passed}`);
+	const passed = typeof raw === 'boolean' ? raw : analysis.itemCount === 0;
+	logInfo(`[${step}] items=${typeof raw === 'boolean' ? 'unknown' : analysis.itemCount} passed=${passed}`);
 
 	return {
 		executed: true,
 		passed,
 		itemCount: analysis.itemCount,
+		itemCountKnown: typeof raw !== 'boolean',
 		errorCount: analysis.errorCount,
 		unroutedCount: analysis.unroutedCount,
 		rawSummary: analysis.rawSummary,
@@ -693,7 +698,7 @@ function classifyItem(item: unknown): 'error' | 'unrouted' | 'unknown' {
 function analyzeDrcResult(raw: unknown): DrcAnalysis {
 	// 官方在 includeVerboseError=true 时返回数组；但留一手以防返回布尔
 	if (typeof raw === 'boolean')
-		return { itemCount: raw ? 0 : 1 };
+		return { itemCount: 0 };
 
 	if (!Array.isArray(raw)) {
 		return {

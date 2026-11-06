@@ -807,6 +807,8 @@ const CONFIG_IFRAME_PATH = '/iframe/config.html';
 /** 配置窗口 ID（openIFrame / closeIFrame 共用） */
 const CONFIG_IFRAME_ID = 'pcb-delivery-config';
 
+let configIframeOpen = false;
+
 /** 配置窗口尺寸（正文内联框架的宽高） */
 const CONFIG_IFRAME_WIDTH = 620;
 const CONFIG_IFRAME_HEIGHT = 760;
@@ -935,8 +937,10 @@ async function openConfigIframe(settings: DeliverySettings): Promise<IframeOutco
 				{
 					title: t('PCB Delivery Export — 导出设置'),
 					buttonCallbackFn: (button) => {
-						if (button === 'close')
+						if (button === 'close') {
 							closeSignal = true;
+							configIframeOpen = false;
+						}
 					},
 				},
 			)),
@@ -954,6 +958,7 @@ async function openConfigIframe(settings: DeliverySettings): Promise<IframeOutco
 		markIframeBroken();
 		return { kind: 'unavailable' };
 	}
+	configIframeOpen = true;
 	// Query after opening the window, so a slow metadata API cannot hide the UI.
 	const stackupReady = readBoardStackup().then((values) => {
 		Object.assign(settings, values);
@@ -1282,6 +1287,45 @@ function startDialogConfigFlowReady(settings: DeliverySettings, onDone: ConfigRe
  * 导出过程中的交互
  * ------------------------------------------------------------------ */
 
+/** The modal progress IFrame must not cover dialogs opened by DRC or its confirmation. */
+export async function withNativeDialogsVisible<T>(task: () => Promise<T>): Promise<T> {
+	let hidden = false;
+	if (configIframeOpen) {
+		try {
+			if (typeof eda.sys_IFrame.hideIFrame === 'function' && typeof eda.sys_IFrame.showIFrame === 'function') {
+				const result = await withTimeout(Promise.resolve(eda.sys_IFrame.hideIFrame(CONFIG_IFRAME_ID)), IFRAME_OPEN_TIMEOUT_MS, 'hideIFrame(DRC)');
+				hidden = result !== false;
+			}
+		}
+		catch (error) {
+			logWarn(`Cannot hide progress window for DRC: ${describeError(error)}`);
+		}
+		if (!hidden) {
+			// Older clients may not implement hide/show. Keep exporting using Toast progress.
+			try {
+				await withTimeout(Promise.resolve(eda.sys_IFrame.closeIFrame(CONFIG_IFRAME_ID)), IFRAME_OPEN_TIMEOUT_MS, 'closeIFrame(DRC)');
+				configIframeOpen = false;
+			}
+			catch (error) {
+				logWarn(`Cannot uncover native DRC dialogs: ${describeError(error)}`);
+			}
+		}
+	}
+	try {
+		return await task();
+	}
+	finally {
+		if (hidden && configIframeOpen) {
+			try {
+				await withTimeout(Promise.resolve(eda.sys_IFrame.showIFrame(CONFIG_IFRAME_ID)), IFRAME_OPEN_TIMEOUT_MS, 'showIFrame(after DRC)');
+			}
+			catch (error) {
+				logWarn(`Cannot restore progress window after DRC: ${describeError(error)}`);
+			}
+		}
+	}
+}
+
 /**
  * DRC 未通过时的确认框。
  *
@@ -1291,12 +1335,15 @@ export async function confirmDrcFailure(drc: DrcResult): Promise<boolean> {
 	const lines: string[] = [];
 	lines.push(t('DRC检查未通过'));
 	lines.push('');
-	lines.push(`${t('条目总数')}: ${drc.itemCount}`);
+	if (drc.itemCountKnown === false)
+		lines.push('客户端仅返回检查通过与否，请在编辑器 DRC 面板查看明细。 / View details in the editor DRC panel.');
+	else
+		lines.push(`${t('条目总数')}: ${drc.itemCount}`);
 	if (drc.errorCount !== undefined)
 		lines.push(`Errors: ${drc.errorCount}`);
 	if (drc.unroutedCount !== undefined)
 		lines.push(`Unrouted: ${drc.unroutedCount}`);
-	if (drc.errorCount === undefined || drc.unroutedCount === undefined) {
+	if (drc.itemCountKnown !== false && (drc.errorCount === undefined || drc.unroutedCount === undefined)) {
 		lines.push('');
 		lines.push(t('（官方 DRC 返回结构未公开，无法可靠拆分 Errors / Unrouted，仅给出条目总数。）'));
 	}
@@ -1338,6 +1385,7 @@ export function setExportProgress(percent: number, message: string): void {
 
 /** 导出结束时关闭仍停留在进度页的配置窗口。 */
 export function finishExportProgress(message: string): void {
+	configIframeOpen = false;
 	writeJsonConfig(UI_PROGRESS_KEY, { percent: 100, message, done: true, at: Date.now() });
 	try {
 		eda.sys_IFrame.closeIFrame(CONFIG_IFRAME_ID);

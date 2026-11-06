@@ -1273,6 +1273,82 @@ console.log('='.repeat(64));
 }
 
 console.log(`\n${'='.repeat(64)}`);
+for (const mode of ['passed', 'continue', 'cancel', 'timeout', 'empty', 'hide-failed']) {
+	const storage = new Map();
+	const written = [];
+	const info = [];
+	const calls = [];
+	let visible = false;
+	let restored = false;
+	let confirmed = false;
+	let confirmationText = '';
+	let drcUncovered = false;
+	const ctx = loadSandbox({
+		eda: makeEda({
+			calls,
+			handlers: baseHandlers({
+				'sys_Storage.getExtensionUserConfig': ([key]) => storage.get(String(key)),
+				'sys_Storage.setExtensionUserConfig': ([key, value]) => { storage.set(String(key), value); return Promise.resolve(true); },
+				'sys_IFrame.openIFrame': () => {
+					visible = true;
+					setTimeout(() => {
+						storage.set('delivery-ui-alive', JSON.stringify(Date.now()));
+						storage.set('delivery-ui-result', JSON.stringify({ selected: ['runDrc'], outputDir: 'D:/DrcTest' }));
+					}, 1);
+					return Promise.resolve(true);
+				},
+				'sys_IFrame.hideIFrame': () => {
+					if (mode === 'hide-failed')
+						throw new Error('hide unsupported');
+					visible = false;
+					return Promise.resolve(true);
+				},
+				'sys_IFrame.showIFrame': () => { visible = true; restored = true; return Promise.resolve(true); },
+				'sys_IFrame.closeIFrame': () => { visible = false; return Promise.resolve(true); },
+				'pcb_Drc.check': (args) => {
+					eq(`DRC ${mode}: 获取布尔结果避免传输详细错误对象`, args[2], false);
+					drcUncovered = !visible;
+					if (visible || mode === 'timeout')
+						return new Promise(() => {});
+					if (mode === 'empty')
+						return Promise.resolve(undefined);
+					return Promise.resolve(!['continue', 'cancel'].includes(mode));
+				},
+				'sys_Dialog.showConfirmationMessage': (args) => {
+					confirmationText = String(args[0]);
+					if (!visible) {
+						confirmed = true;
+						args[4](mode !== 'cancel');
+					}
+				},
+				'sys_Dialog.showInformationMessage': args => { info.push(args); },
+				'sys_FileSystem.existsPathInFileSystem': () => Promise.resolve(false),
+				'sys_FileSystem.createDirectoryInFileSystem': () => Promise.resolve(true),
+				'sys_FileSystem.saveFileToFileSystem': ([path, blob]) => { written.push({ path: String(path), blob }); return Promise.resolve(true); },
+			}),
+		}),
+		setTimeoutImpl: (fn, ms) => setTimeout(fn, Math.min(ms ?? 0, 25)),
+	});
+	ctx.edaEsbuildExportName.exportDeliveryPackage();
+	for (let i = 0; i < 100 && info.length === 0; i++)
+		await sleep(10);
+	check(`DRC ${mode}: 调用检查前让出进度窗口`, drcUncovered);
+	check(`DRC ${mode}: 流程有结束反馈`, info.length > 0);
+	if (mode !== 'hide-failed')
+		check(`DRC ${mode}: DRC 阶段结束恢复进度窗口`, restored);
+	if (['continue', 'cancel'].includes(mode)) {
+		check(`DRC ${mode}: 原生确认可见并收到用户选择`, confirmed);
+		check(`DRC ${mode}: 布尔失败结果不显示伪造条目数`, confirmationText.includes('DRC panel') && !confirmationText.includes('条目总数'));
+	}
+	const gerber = written.some(item => item.path.endsWith('_Gerber.zip'));
+	eq(`DRC ${mode}: 是否继续生成制造文件`, gerber, mode !== 'cancel');
+	if (['timeout', 'empty'].includes(mode)) {
+		const report = blobText(written.filter(item => item.path.endsWith('Export_Report.txt')).at(-1)?.blob);
+		check(`DRC ${mode}: 报告明确标记未执行`, report.includes('Status: NOT RUN') && !report.includes('Status: PASSED'));
+		if (mode === 'timeout')
+			check('DRC 使用独立 60 秒上限', calls.some(call => call.path === 'sys_Log.add' && String(call.args[0]).includes('60000 ms')));
+	}
+}
 console.log(`PASS: ${passed}   FAIL: ${failures.length}`);
 if (failures.length > 0) {
 	for (const f of failures)

@@ -57,6 +57,7 @@ import {
 	showInfo,
 	showNoPcbMessage,
 	startConfigFlow,
+	withNativeDialogsVisible,
 } from './ui';
 
 /** 插件版本（取自 extension.json） */
@@ -285,7 +286,7 @@ async function runDelivery(settings: DeliverySettings, dirSource: string): Promi
 		const requirementsText = buildManufacturingRequirements(run.manufacturingRequirements, boardName, run.exportDate);
 
 		// ---------- 制造要求：双语内容、双文件名，避免任一语言客户忽略 ----------
-		setExportProgress(16, t('正在写入制造要求…'));
+		setExportProgress(12, t('正在写入制造要求…'));
 		const requirementFileNames = (filePrefix === boardName)
 			? [REQUIREMENTS_FILE_ZH, REQUIREMENTS_FILE_EN]
 			: [`${filePrefix}_制造要求_请先阅读.txt`, `${filePrefix}_FABRICATION_REQUIREMENTS_READ_FIRST.txt`];
@@ -299,24 +300,29 @@ async function runDelivery(settings: DeliverySettings, dirSource: string): Promi
 
 		// ---------- DRC ----------
 		if (settings.runDrc) {
-			setExportProgress(14, t('正在运行 DRC…'));
-			run.drc = await runDrcCheck();
-
-			if (!run.drc.executed) {
-				run.warnings.push(`DRC ${t('未执行')}: ${run.drc.error ?? t('未知原因')}`);
-			}
-			else if (!run.drc.passed) {
-				// 不强制禁止导出：某些项目存在工程师已明确接受的 DRC 警告
-				const proceed = await confirmDrcFailure(run.drc);
-				if (!proceed) {
-					finishExportProgress(t('已取消导出。'));
-					showInfo(
-						`${t('已按你的选择取消本次导出。')}\n\n`
-						+ `${t('未生成任何交付文件。目录可能已创建但仍为空：')}\n${targetDir}`,
-						t('PCB Delivery Export'),
-					);
-					return;
+			setExportProgress(14, t('正在运行 DRC（最多等待 60 秒；请处理编辑器中的提示）…'));
+			const proceed = await withNativeDialogsVisible(async () => {
+				run.drc = await runDrcCheck();
+				if (!run.drc.executed) {
+					run.warnings.push(`DRC ${t('未执行')}: ${run.drc.error ?? t('未知原因')}`);
+					setExportProgress(18, t('DRC 未完成，已记录原因，将继续导出。'));
+					return true;
 				}
+				if (!run.drc.passed) {
+					setExportProgress(18, t('DRC 检查未通过，请在确认窗口中选择是否继续导出。'));
+					return confirmDrcFailure(run.drc);
+				}
+				setExportProgress(18, t('DRC 检查完成，正在继续导出…'));
+				return true;
+			});
+			if (!proceed) {
+				finishExportProgress(t('已取消导出。'));
+				showInfo(
+					`${t('已按你的选择取消本次导出。')}\n\n`
+					+ `${t('已写入的制造要求保留在以下目录：')}\n${targetDir}`,
+					t('PCB Delivery Export'),
+				);
+				return;
 			}
 		}
 

@@ -98,6 +98,8 @@ export interface DrcResult {
 	passed: boolean;
 	/** 详细条目总数（官方返回 Array<any>，结构未公开） */
 	itemCount: number;
+	/** false when the editor only returned a pass/fail boolean. */
+	itemCountKnown?: boolean;
 	/** 尽最大努力归类出的错误 / 警告数量，无法归类时为 undefined */
 	errorCount?: number;
 	/** 尽最大努力归类出的未布线数量，无法归类时为 undefined */

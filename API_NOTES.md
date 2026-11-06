@@ -1,5 +1,7 @@
 # API_NOTES.md — EasyEDA Pro 扩展 API 核实记录
 
+DRC（1.8.7）：本机 `pcb/extensionAPI/drc-check` 执行 `vhe({isOpenDRCCustomCheck:true})`，最后按 `includeVerboseError` 返回错误分组或布尔结果。该标志控制自定义检查规则，并不能据此断定会弹设置窗口；详细错误分组中包含 `objs` 编辑器模型引用。导出仅请求 `check(true,false,false)`，失败后保留用户继续/取消选择，问题明细由编辑器 DRC 面板提供。DRC 超时独立设为 60 秒，记录未完成原因后继续，不把空结果标记为通过。运行及确认期间隐藏进度 IFrame，避免遮挡原生交互。
+
 板厚：本机客户端板外形导出使用 `getLayerPhys().reduce(...thickness...)` 累加物理层总厚度，包含铜、介质、阻焊等涂层。按同一口径读取当前 PCB 的物理属性，并以 `mil × 0.0254` 换为 mm；缺少铜层或介质厚度时留空。3.2.149 的 SUBSTRATE 层可能 `use=false`，不能据此排除实际存在的介质。配置窗口使用可编辑数值和常用值建议，避免非预设板厚被枚举校验回退为 1.6 mm。
 
 2026-11-06 核对本机 **3.2.149** 安装资源：`assets/pro-api/0.2.53.aee2f57a/api.js` 中 `getCurrentPhysicalStackingConfiguration(){}` 为空实现。`sys_FileManager.getDocumentSource()` 经 `FileSource` 读取 PCB 导出的源文本。`assets/pro-pcb/3.2.149.5378b690/js/pcb.js` 中 `Gc(id,type)` 将原子 ID 编为 `JSON.stringify([type,id])`，因此 `LAYER` 与 `LAYER_PHYS` 的原始头 ID 字符串并不相同，必须解码后按层号关联。`vR` 输出布尔值 `use`，`NR` 输出 mil 厚度和 `zIndex`。源记录以 `|\n` 分隔，最后一条可无结束分隔符。解析只处理首个 PCB 文档，后续 FONT/BLOB 等文档不参与层匹配。

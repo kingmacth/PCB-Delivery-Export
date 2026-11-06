@@ -188,6 +188,9 @@ export const DELIVERABLE_WRITE_TIMEOUT_MS = 300_000;
 /** 制造文件生成、DRC 等耗时官方调用的硬超时。 */
 export const EXPORT_API_TIMEOUT_MS = 300_000;
 
+/** Optional pre-export DRC must not hold the delivery flow for five minutes. */
+export const DRC_API_TIMEOUT_MS = 60_000;
+
 /** 判断一个异常是否为「接口超时」。超时与失败的处理策略不同，必须区分。 */
 export function isTimeoutError(error: unknown): boolean {
 	return error instanceof ApiTimeoutError;

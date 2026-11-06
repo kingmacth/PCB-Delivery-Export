@@ -102,7 +102,7 @@ export function buildReport(run: ExportRunResult): string {
 		lines.push('Status: NOT PASSED');
 		lines.push('');
 		lines.push('Item Count:');
-		lines.push(String(run.drc.itemCount));
+		lines.push(run.drc.itemCountKnown === false ? 'Unknown (editor returned pass/fail only)' : String(run.drc.itemCount));
 		if (run.drc.errorCount !== undefined) {
 			lines.push('');
 			lines.push('Errors:');
@@ -113,7 +113,7 @@ export function buildReport(run: ExportRunResult): string {
 			lines.push('Unrouted:');
 			lines.push(String(run.drc.unroutedCount));
 		}
-		if (run.drc.errorCount === undefined || run.drc.unroutedCount === undefined) {
+		if (run.drc.itemCountKnown !== false && (run.drc.errorCount === undefined || run.drc.unroutedCount === undefined)) {
 			lines.push('');
 			lines.push('(注意：官方 DRC 返回结构未公开，无法可靠拆分 Errors / Unrouted，');
 			lines.push(' 此处仅给出条目总数。请在 PCB 编辑器内运行一次 DRC 查看明细。)');
