@@ -34,7 +34,8 @@
 
 import type { DeliverySettings, DrcResult, ExportRunResult } from './types';
 
-import { can, getCapabilities } from './capabilities';
+import extensionConfig from '../extension.json' with { type: 'json' };
+import { can, getCapabilities, invalidateCapabilities } from './capabilities';
 import {
 	attempt,
 	describeError,
@@ -77,6 +78,7 @@ export const OPTION_KEYS = {
 	runDrc: 'runDrc',
 	changeOutputDir: 'changeOutputDir',
 	editStackup: 'editStackup',
+	retryFullSettings: 'retryFullSettings',
 } as const;
 
 type OptionKey = (typeof OPTION_KEYS)[keyof typeof OPTION_KEYS];
@@ -822,6 +824,9 @@ const IFRAME_OPEN_TIMEOUT_MS = 4_000;
 /** 轮询存储桥的间隔 */
 const POLL_INTERVAL_MS = 250;
 
+/** A transient window/storage failure must not permanently disable the full form. */
+const IFRAME_RETRY_COOLDOWN_MS = 60_000;
+
 /**
  * 当前客户端版本（取不到时返回空串）。
  * 仅用于「桥曾失败」标记是否仍然适用 —— 升级过客户端就重新试一次自定义窗口。
@@ -837,23 +842,24 @@ function currentEdaVersion(): string {
 }
 
 /**
- * 自定义窗口桥是否已在当前客户端版本上确认不可用。
- * 为真时不再弹自定义窗口 —— 直接走官方弹窗链，避免用户反复看到同一个坏窗口。
+ * Avoid repeated failures briefly; old, expired and previous-plugin markers are discarded.
  */
 function isIframeBroken(): boolean {
 	const marker = readJsonConfig(UI_BROKEN_KEY);
 	if (!marker || typeof marker !== 'object')
 		return false;
-	const version = (marker as { version?: unknown }).version;
-	if (typeof version !== 'string' || version === '')
-		return false;
-	// 版本取不到（''）时也算「不匹配」—— 不因为一次取版本失败就永久禁用窗口
-	return version === currentEdaVersion();
+	const { version, pluginVersion, at } = marker as { version?: unknown; pluginVersion?: unknown; at?: unknown };
+	const age = typeof at === 'number' ? Date.now() - at : Number.NaN;
+	const recent = typeof version === 'string' && version !== '' && version === currentEdaVersion()
+		&& pluginVersion === extensionConfig.version && Number.isFinite(age) && age >= 0 && age < IFRAME_RETRY_COOLDOWN_MS;
+	if (!recent)
+		clearJsonConfig(UI_BROKEN_KEY);
+	return recent;
 }
 
 /** 记下「桥在当前版本上不可用」 */
 function markIframeBroken(): void {
-	writeJsonConfig(UI_BROKEN_KEY, { version: currentEdaVersion(), at: Date.now() });
+	writeJsonConfig(UI_BROKEN_KEY, { version: currentEdaVersion(), pluginVersion: extensionConfig.version, at: Date.now() });
 }
 
 function sleep(ms: number): Promise<void> {
@@ -987,11 +993,11 @@ async function openConfigIframe(settings: DeliverySettings): Promise<IframeOutco
 			/* 关不掉也不影响回退 */
 		}
 		logWarn('配置窗口没有心跳（窗口未加载 / 未注入 eda / 存储桥不通），回退为官方弹窗流程。');
-		// 记下失败：同一客户端版本下不再重复弹出这个打不通的窗口
-		// （用户反馈「关闭重开还是这样」——每次点菜单都再弹一次失败的窗口）
+		// Briefly back off on failure; a later attempt or manual restore can recover the full form.
 		markIframeBroken();
 		return { kind: 'unavailable' };
 	}
+	clearJsonConfig(UI_BROKEN_KEY);
 
 	// 等用户操作：结果写回 or 用户关闭窗口
 	const waitDeadline = Date.now() + PICKER_TIMEOUT_MS;
@@ -1116,6 +1122,10 @@ function buildOptionList(settings: DeliverySettings): Array<{ value: string; dis
 		make(OPTION_KEYS.changeOutputDir, changeLabel),
 		make(OPTION_KEYS.editStackup, '修改板层数 / 铜厚 / 板厚 / Edit PCB stackup'),
 	);
+	if (can('sys_IFrame.openIFrame') && can('sys_IFrame.closeIFrame')
+		&& can('sys_Storage.getExtensionUserConfig') && can('sys_Storage.setExtensionUserConfig')) {
+		list.push(make(OPTION_KEYS.retryFullSettings, '恢复整页设置 / Restore full settings'));
+	}
 
 	return list;
 }
@@ -1189,6 +1199,8 @@ function unsupportedNote(): string {
  * @param onDone   配置完成回调（用户取消时不会被调用）
  */
 export function startConfigFlow(settings: DeliverySettings, onDone: ConfigResultHandler): void {
+	// The editor may inject APIs after startup; refresh a previous missing-API snapshot.
+	invalidateCapabilities();
 	const iframePossible = can('sys_IFrame.openIFrame')
 		&& can('sys_IFrame.closeIFrame')
 		&& can('sys_Storage.getExtensionUserConfig')
@@ -1199,9 +1211,9 @@ export function startConfigFlow(settings: DeliverySettings, onDone: ConfigResult
 		return;
 	}
 
-	// 同一客户端版本上桥已确认不通 → 不再重复弹那个坏窗口（用户反馈「关闭重开还是这样」）
+	// A recent failure uses dialogs briefly; the retry option bypasses this cooldown.
 	if (isIframeBroken()) {
-		logWarn('自定义配置窗口在当前客户端版本上已确认不可用，直接使用官方弹窗流程。');
+		logWarn('整页设置窗口刚刚打开失败，暂用兼容弹窗；可选择「恢复整页设置」立即重试，或稍后重新打开。');
 		startDialogConfigFlow(settings, onDone);
 		return;
 	}
@@ -1236,6 +1248,11 @@ function startDialogConfigFlowReady(settings: DeliverySettings, onDone: ConfigRe
 			true,
 			async (selectedValues: string[]) => {
 				const selected = Array.isArray(selectedValues) ? selectedValues : [];
+				if (selected.includes(OPTION_KEYS.retryFullSettings)) {
+					clearJsonConfig(UI_BROKEN_KEY);
+					startConfigFlow(settings, onDone);
+					return;
+				}
 				const next = applySelection(settings, selected);
 				if (selected.includes(OPTION_KEYS.editStackup) && typeof eda.sys_Dialog.showInputDialog === 'function') {
 					const fields = ['boardLayerCount', 'outerCopperOz', 'innerCopperOz', 'boardThicknessMm'] as const;

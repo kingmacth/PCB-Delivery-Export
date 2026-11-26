@@ -360,7 +360,7 @@ export function getCapabilities(): CapabilityMap {
 	return map;
 }
 
-/** 清除缓存（测试用；正常流程中能力在单次会话内不会变化） */
+/** Refresh capability snapshots for tests and later menu actions after editor initialization. */
 export function invalidateCapabilities(): void {
 	cache = undefined;
 }

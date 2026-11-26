@@ -270,7 +270,7 @@ check('showSelectDialog 参数齐全', Array.isArray(options) && typeof before =
 
 const values = (options ?? []).map(o => o.value);
 eq('可选项键集合', values,
-	['cplFilter', 'schematicPdf', 'step', 'interactiveBom', 'projectV3', 'projectV2', 'runDrc', 'changeOutputDir', 'editStackup']);
+	['cplFilter', 'schematicPdf', 'step', 'interactiveBom', 'projectV3', 'projectV2', 'runDrc', 'changeOutputDir', 'editStackup', 'retryFullSettings']);
 
 has('说明里点明 Gerber 为必选', before, 'Gerber');
 has('说明里点明 BOM 为必选', before, 'BOM');
@@ -1213,8 +1213,8 @@ console.log('='.repeat(64));
 /* ================================================================== *
  * 场景 10：窗口桥失败后不再重复弹（用户反馈「关闭重开还是这样」）
  *
- * 桥一旦确认不可用，就按客户端版本记住；同版本下后续直接走官方弹窗链，
- * 客户端升级后（版本号变化）自动再试一次自定义窗口。
+ * 短暂失败会冷却；旧版、过期、插件升级前的记录不应长期禁用整页窗口。
+ * 兼容弹窗中的手工恢复入口可以立即绕过冷却。
  * ================================================================== */
 
 console.log(`\n${'='.repeat(64)}`);
@@ -1270,6 +1270,52 @@ console.log('='.repeat(64));
 
 	eq('自定义窗口没有再被尝试', iframeCalls10.length, 1);
 	eq('直接给出官方配置弹窗', select10.length, 1);
+	check('兼容弹窗提供恢复整页设置入口', select10[0][0].some(option => option.value === 'retryFullSettings'));
+	let expectedAttempts = iframeCalls10.length;
+	for (const [label, marker] of [
+		['旧版永久失败标记', { version: marker10.version, at: Date.now() }],
+		['过期失败标记', { ...marker10, at: Date.now() - 61_000 }],
+		['插件升级后的旧标记', { ...marker10, pluginVersion: 'old-plugin', at: Date.now() }],
+		['无效时间标记', { ...marker10, at: 'invalid' }],
+	]) {
+		storage10.set('delivery-ui-broken', JSON.stringify(marker));
+		select10.length = 0;
+		ctx10.edaEsbuildExportName.exportDeliveryPackage();
+		for (let i = 0; i < 40 && select10.length === 0; i++)
+			await tick();
+		eq(`${label}不会长期禁用整页窗口`, iframeCalls10.length, ++expectedAttempts);
+	}
+	const retry = select10[0][6];
+	select10.length = 0;
+	await retry(['retryFullSettings']);
+	for (let i = 0; i < 40 && select10.length === 0; i++)
+		await tick();
+	eq('选择恢复整页可立即绕过失败冷却重试', iframeCalls10.length, ++expectedAttempts);
+}
+
+{
+	const storage = new Map([['delivery-ui-broken', JSON.stringify({ version: '3.2.15-test', at: Date.now() })]]);
+	let opened = 0;
+	let fallback = 0;
+	const ctx = loadSandbox({
+		eda: makeEda({ handlers: baseHandlers({
+			'sys_Storage.getExtensionUserConfig': ([key]) => storage.get(String(key)),
+			'sys_Storage.setExtensionUserConfig': ([key, value]) => { storage.set(String(key), value); return Promise.resolve(true); },
+			'sys_IFrame.openIFrame': (args) => {
+				opened++;
+				storage.set('delivery-ui-alive', JSON.stringify(Date.now()));
+				setTimeout(() => args[4].buttonCallbackFn('close'), 50);
+				return Promise.resolve(true);
+			},
+			'sys_Dialog.showSelectDialog': () => { fallback++; },
+		}) }),
+		setTimeoutImpl: (fn, ms) => setTimeout(fn, Math.min(ms ?? 0, 25)),
+	});
+	ctx.edaEsbuildExportName.exportDeliveryPackage();
+	await sleep(100);
+	eq('存在历史失败标记时仍能恢复完整配置窗口', opened, 1);
+	eq('恢复成功不会再显示兼容选择框', fallback, 0);
+	eq('窗口心跳恢复后清除失败标记', storage.get('delivery-ui-broken'), '');
 }
 
 console.log(`\n${'='.repeat(64)}`);

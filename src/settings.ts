@@ -45,11 +45,8 @@ export const UI_BROWSE_RESULT_KEY = 'delivery-ui-browse-result';
 export const UI_PROGRESS_KEY = 'delivery-ui-progress';
 
 /**
- * 配置窗口桥「曾失败」的 EDA 版本标记。
- *
- * 用户实测反馈：「关闭重开还是这样」——窗口桥不通时，每次点菜单都会再弹一次
- * 失败的窗口。因此一旦确认桥不可用，就记下当时的客户端版本；
- * 同版本下后续直接走官方弹窗链，换版本（客户端更新过）才重新尝试一次。
+ * Short-lived configuration window failure marker: editor version, plugin version and time.
+ * Recent failures temporarily use dialogs; expired/legacy markers no longer disable the full form.
  */
 export const UI_BROKEN_KEY = 'delivery-ui-broken';
 
